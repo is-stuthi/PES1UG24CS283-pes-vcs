@@ -184,8 +184,13 @@ static int write_tree_recursive(const IndexEntry *entries, int count, int depth,
     return 0;
 }
 int tree_from_index(ObjectID *id_out) {
-    // TODO: Implement recursive tree building
-    // (See Lab Appendix for logical steps)
-    (void)id_out;
-    return -1;
+    Index idx = {0};
+    if (index_load(&idx) != 0) return -1;
+
+    if (idx.count == 0) {
+        // Optional: handle empty index/root if necessary
+        return -1; 
+    }
+
+    return write_tree_recursive(idx.entries, idx.count, 0, id_out);
 }
