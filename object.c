@@ -95,9 +95,64 @@ int object_exists(const ObjectID *id) {
 // Returns 0 on success, -1 on error.
 int object_write(ObjectType type, const void *data, size_t len, ObjectID *id_out) {
     // TODO: Implement
-    (void)type; (void)data; (void)len; (void)id_out;
-    return -1;
-}
+    //(void)type; (void)data; (void)len; (void)id_out;
+    //return -1;
+    // 1. Build the full object: header + data
+    const char *type_str = (type == OBJ_BLOB) ? "blob" : (type == OBJ_TREE) ? "tree" : "commit";
+    char header[64];
+    int header_len = snprintf(header, sizeof(header), "%s %zu", type_str, len) + 1; // +1 for \0
+
+    size_t full_len = header_len + len;
+    uint8_t *full_obj = malloc(full_len);
+    if (!full_obj) return -1;
+
+    memcpy(full_obj, header, header_len);
+    memcpy(full_obj + header_len, data, len);
+
+    // 2. Compute SHA-256 hash of the FULL object
+    compute_hash(full_obj, full_len, id_out);
+
+    // 3. Check for deduplication
+    if (object_exists(id_out)) {
+        free(full_obj);
+        return 0;
+    }
+
+    // 4. Create shard directory
+    char path[512], shard_dir[512];
+    object_path(id_out, path, sizeof(path));
+    
+    // Extract shard dir: .pes/objects/XX
+    char hex[HASH_HEX_SIZE + 1];
+    hash_to_hex(id_out, hex);
+    snprintf(shard_dir, sizeof(shard_dir), "%s/%.2s", OBJECTS_DIR, hex);
+    mkdir(shard_dir, 0755);
+
+    // 5. Write to temporary file
+    char temp_path[512];
+    snprintf(temp_path, sizeof(temp_path), "%s/tmp_XXXXXX", shard_dir);
+    int fd = mkstemp(temp_path);
+    if (fd < 0) { free(full_obj); return -1; }
+
+    if (write(fd, full_obj, full_len) != (ssize_t)full_len) {
+        close(fd); unlink(temp_path); free(full_obj); return -1;
+    }
+
+    // 6. Persistence and Atomic Rename
+    fsync(fd);
+    close(fd);
+    if (rename(temp_path, path) != 0) {
+        unlink(temp_path); free(full_obj); return -1;
+    }
+
+    // 8. Fsync directory to ensure rename is metadata-persistent
+    int dfd = open(shard_dir, O_RDONLY);
+    if (dfd >= 0) { fsync(dfd); close(dfd); }
+
+    free(full_obj);
+    return 0;
+    }
+
 
 // Read an object from the store.
 //
@@ -123,6 +178,49 @@ int object_write(ObjectType type, const void *data, size_t len, ObjectID *id_out
 // Returns 0 on success, -1 on error (file not found, corrupt, etc.).
 int object_read(const ObjectID *id, ObjectType *type_out, void **data_out, size_t *len_out) {
     // TODO: Implement
-    (void)id; (void)type_out; (void)data_out; (void)len_out;
-    return -1;
+    //(void)id; (void)type_out; (void)data_out; (void)len_out;
+    //return -1;
+    // 1. Get path
+    char path[512];
+    object_path(id, path, sizeof(path));
+
+    // 2. Read entire file
+    FILE *f = fopen(path, "rb");
+    if (!f) return -1;
+
+    fseek(f, 0, SEEK_END);
+    size_t file_size = ftell(f);
+    rewind(f);
+
+    uint8_t *buffer = malloc(file_size);
+    if (fread(buffer, 1, file_size, f) != file_size) {
+        fclose(f); free(buffer); return -1;
+    }
+    fclose(f);
+
+    // 3. Verify integrity
+    ObjectID actual_id;
+    compute_hash(buffer, file_size, &actual_id);
+    if (memcmp(id->hash, actual_id.hash, HASH_SIZE) != 0) {
+        free(buffer); return -1;
+    }
+
+    // 4. Parse header
+    char *header = (char *)buffer;
+    char *null_byte = memchr(header, '\0', file_size);
+    if (!null_byte) { free(buffer); return -1; }
+
+    if (strncmp(header, "blob ", 5) == 0) *type_out = OBJ_BLOB;
+    else if (strncmp(header, "tree ", 5) == 0) *type_out = OBJ_TREE;
+    else if (strncmp(header, "commit ", 7) == 0) *type_out = OBJ_COMMIT;
+    else { free(buffer); return -1; }
+
+    // 5. Extract data
+    size_t header_len = (null_byte - header) + 1;
+    *len_out = file_size - header_len;
+    *data_out = malloc(*len_out);
+    memcpy(*data_out, buffer + header_len, *len_out);
+
+    free(buffer);
+    return 0;
 }
