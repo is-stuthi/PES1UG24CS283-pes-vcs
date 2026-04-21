@@ -144,8 +144,11 @@ static int write_tree_recursive(const IndexEntry *entries, int count, int depth,
             // (Logic coming in Commit 2)
             i++; 
         } else {
-            // This is a file in the current directory.
-            // (Logic coming in Commit 3)
+            // It's a file: copy the name (relative to current depth) and the hash
+            TreeEntry *te = &tree.entries[tree.count++];
+            strncpy(te->name, path + depth, sizeof(te->name) - 1);
+            te->mode = entries[i].mode;
+            memcpy(te->hash.hash, entries[i].hash.hash, HASH_SIZE);
             i++;
         }
     }
