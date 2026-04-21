@@ -129,6 +129,29 @@ int tree_serialize(const Tree *tree, void **data_out, size_t *len_out) {
 //   - object_write    : save that binary buffer to the store as OBJ_TREE
 //
 // Returns 0 on success, -1 on error.
+
+static int write_tree_recursive(const IndexEntry *entries, int count, int depth, ObjectID *id_out) {
+    Tree tree = {0};
+    int i = 0;
+
+    while (i < count) {
+        // Find the next slash after our current depth
+        const char *path = entries[i].path;
+        const char *slash = strchr(path + depth, '/');
+
+        if (slash) {
+            // This is a directory. We need to find all files sharing this directory name.
+            // (Logic coming in Commit 2)
+            i++; 
+        } else {
+            // This is a file in the current directory.
+            // (Logic coming in Commit 3)
+            i++;
+        }
+    }
+    return 0;
+}
+
 int tree_from_index(ObjectID *id_out) {
     // TODO: Implement recursive tree building
     // (See Lab Appendix for logical steps)
